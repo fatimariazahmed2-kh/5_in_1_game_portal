@@ -20,17 +20,17 @@ typedef enum {
     GAME_REACTION_MAZE,
     GAME_CARD_MATCH,
     GAME_PIANO_TILES,
-    GAME_TIME_ECHO
+    GAME_SLIDING_PUZZLE   // ← REPLACED Time-Echo with Sliding Puzzle
 } GameID;
 
 // Architecture Core State Machine Variables
 ScreenState currentScreenState = STATE_MENU;
 GameID currentSelectedGame = GAME_NONE;
-int gameSubMode = 0; 
-int activeTurnSystem = 0; 
+int gameSubMode = 0;
+int activeTurnSystem = 0;
 char player1Name[32] = "Player 1";
 char player2Name[32] = "Player 2";
-int activeInputField = 0; 
+int activeInputField = 0;
 int p1NameLen = 8;
 int p2NameLen = 8;
 
@@ -57,11 +57,12 @@ char pianoTargetChar = 'A';
 int activePianoColumn = 0;
 float pianoCountdown = 3.0f;
 
-int echoPhase = 0; 
-int playerXPos = 0;
-int obstaclePos[4] = {3, 5, 2, 4};
-int EchoCollectedCount = 0;
-float echoStepTimer = 0.0f;
+// ─── Sliding Puzzle Variables ───────────────────────────────────────────────
+// 3x3 board: values 1-8, 0 = empty tile
+int puzzleBoard[9];
+int puzzleMoveCount = 0;
+bool puzzleSolved = false;
+// ─────────────────────────────────────────────────────────────────────────────
 
 bool showMessageOverlay = false;
 char overlayTitle[64] = "";
@@ -70,14 +71,13 @@ bool showConfirmationBox = false;
 bool exitPortalTriggered = false;
 
 // Premium Clean Palette
-Color bgColor     = (Color){ 10, 12, 16, 255 };      
-Color panelColor  = (Color){ 24, 26, 36, 255 };      
-Color accentColor = (Color){ 0, 210, 255, 255 };     
-Color textColor   = (Color){ 230, 230, 235, 255 };   
-Color hoverColor  = (Color){ 0, 160, 200, 255 };     
-Color gridBgColor = (Color){ 36, 40, 56, 255 };      
+Color bgColor     = (Color){ 10, 12, 16, 255 };
+Color panelColor  = (Color){ 24, 26, 36, 255 };
+Color accentColor = (Color){ 0, 210, 255, 255 };
+Color textColor   = (Color){ 230, 230, 235, 255 };
+Color hoverColor  = (Color){ 0, 160, 200, 255 };
+Color gridBgColor = (Color){ 36, 40, 56, 255 };
 
-// Global Font Object for Clean Text
 Font cleanFont = { 0 };
 
 // Forward Declarations
@@ -85,7 +85,7 @@ void StartMazeGame(void);
 void StartCardGame(void);
 void GeneratePianoTile(void);
 void StartPianoGame(void);
-void StartTimeEchoGame(void);
+void StartSlidingPuzzle(void);
 void StartTicTacToe(void);
 
 void TriggerMessage(const char* title, const char* message) {
@@ -151,13 +151,13 @@ void CheckTTTResult() {
     int score = EvaluateTTTBoard();
     if (score == -10) {
         char msg[64]; sprintf(msg, "%s Victory State Secured!", (gameSubMode == 1) ? player1Name : "User Alpha:");
-        TriggerMessage("Match Termination", msg); currentScreenState = STATE_MENU; return;
+        TriggerMessage("Match Termination", msg); return;
     } else if (score == 10) {
         char msg[64]; sprintf(msg, "%s System Dominance Confirmed!", (gameSubMode == 1) ? player2Name : "Minimax Engine:");
-        TriggerMessage("Match Termination", msg); currentScreenState = STATE_MENU; return;
+        TriggerMessage("Match Termination", msg); return;
     }
     int draw = 1; for (int i = 0; i < 9; i++) if (tttBoard[i] == ' ') draw = 0;
-    if (draw) { TriggerMessage("Match Termination", "Execution Tied!"); currentScreenState = STATE_MENU; }
+    if (draw) { TriggerMessage("Match Termination", "Execution Tied!"); }
 }
 
 void StartTicTacToe() {
@@ -171,24 +171,24 @@ void StartMazeGame() {
     if (mazeLen <= 20) currentMazeGridSize = 4;
     else if (mazeLen <= 30) currentMazeGridSize = 5;
     else currentMazeGridSize = 6;
-    
-    userStep = 0; 
+
+    userStep = 0;
     showSeqActive = true;
     mazeFlashIndex = 0;
     mazeTimer = 0.0f;
     flashOn = true;
-    
+
     int totalCells = currentMazeGridSize * currentMazeGridSize;
-    mazeSeq[mazeLen] = rand() % totalCells; 
+    mazeSeq[mazeLen] = rand() % totalCells;
     mazeLen++;
 }
 
 void StartCardGame() {
     currentScreenState = STATE_GAME;
     firstCard = -1; secondCard = -1; p1Score = 0; p2Score = 0; cardWaiting = false;
-    for (int i = 35; i > 0; i--) { 
-        int j = rand() % (i + 1); 
-        char t = cardVals[i]; cardVals[i] = cardVals[j]; cardVals[j] = t; 
+    for (int i = 35; i > 0; i--) {
+        int j = rand() % (i + 1);
+        char t = cardVals[i]; cardVals[i] = cardVals[j]; cardVals[j] = t;
     }
     for (int i = 0; i < 36; i++) cardOpen[i] = 0;
 }
@@ -204,33 +204,89 @@ void StartPianoGame() {
     GeneratePianoTile();
 }
 
-void StartTimeEchoGame() {
-    currentScreenState = STATE_GAME;
-    echoPhase = 0; playerXPos = 0; EchoCollectedCount = 0; echoStepTimer = 0.0f;
-    obstaclePos[0] = 3; obstaclePos[1] = 5; obstaclePos[2] = 2; obstaclePos[3] = 4;
+// ─── Sliding Puzzle Functions ────────────────────────────────────────────────
+
+// Check if current board matches goal: 1 2 3 4 5 6 7 8 0
+bool IsPuzzleSolved() {
+    for (int i = 0; i < 8; i++) {
+        if (puzzleBoard[i] != i + 1) return false;
+    }
+    return puzzleBoard[8] == 0;
 }
 
-void ProcessEchoStep() {
-    for (int i = 0; i < 4; i++) {
-        if (echoPhase == 0) obstaclePos[i] = (obstaclePos[i] + 1) % 8;
-        else obstaclePos[i] = (obstaclePos[i] - 1 + 8) % 8;
+// Fisher-Yates shuffle then verify solvability
+// A sliding puzzle is solvable if inversions count is even (for 3x3)
+int CountInversions() {
+    int inv = 0;
+    for (int i = 0; i < 9; i++) {
+        if (puzzleBoard[i] == 0) continue;
+        for (int j = i + 1; j < 9; j++) {
+            if (puzzleBoard[j] == 0) continue;
+            if (puzzleBoard[i] > puzzleBoard[j]) inv++;
+        }
     }
-    for (int r = 0; r < 4; r++) {
-        if (obstaclePos[r] == playerXPos) {
-            TriggerMessage("Vector Failure", "Obstruction Detected: Session Termination.");
-            currentScreenState = STATE_MENU;
+    return inv;
+}
+
+void ShufflePuzzle() {
+    // Initialize solved state then shuffle
+    for (int i = 0; i < 8; i++) puzzleBoard[i] = i + 1;
+    puzzleBoard[8] = 0;
+
+    // Shuffle until solvable (even inversions)
+    do {
+        for (int i = 8; i > 0; i--) {
+            int j = rand() % (i + 1);
+            int tmp = puzzleBoard[i];
+            puzzleBoard[i] = puzzleBoard[j];
+            puzzleBoard[j] = tmp;
+        }
+    } while (CountInversions() % 2 != 0);
+}
+
+void StartSlidingPuzzle() {
+    currentScreenState = STATE_GAME;
+    puzzleMoveCount = 0;
+    puzzleSolved = false;
+    ShufflePuzzle();
+}
+
+// Try to move tile at index 'idx' into empty space if adjacent
+void TryMoveTile(int idx) {
+    // Find empty tile position
+    int emptyIdx = -1;
+    for (int i = 0; i < 9; i++) {
+        if (puzzleBoard[i] == 0) { emptyIdx = i; break; }
+    }
+    int er = emptyIdx / 3, ec = emptyIdx % 3;
+    int tr = idx / 3,      tc = idx % 3;
+
+    // Adjacent check (up/down/left/right only)
+    bool adjacent = (er == tr && abs(ec - tc) == 1) || (ec == tc && abs(er - tr) == 1);
+    if (adjacent) {
+        // Swap
+        int tmp = puzzleBoard[emptyIdx];
+        puzzleBoard[emptyIdx] = puzzleBoard[idx];
+        puzzleBoard[idx] = tmp;
+        puzzleMoveCount++;
+
+        if (IsPuzzleSolved()) {
+            char msg[64];
+            sprintf(msg, "Puzzle solved in %d moves!", puzzleMoveCount);
+            TriggerMessage("Puzzle Complete!", msg);
         }
     }
 }
+// ─────────────────────────────────────────────────────────────────────────────
 
 void RouteGameLaunch() {
-    if (currentSelectedGame == GAME_TIC_TAC_TOE || currentSelectedGame == GAME_CARD_MATCH) { 
+    if (currentSelectedGame == GAME_TIC_TAC_TOE || currentSelectedGame == GAME_CARD_MATCH) {
         currentScreenState = STATE_NAME_INPUT;
         activeInputField = 0;
     }
     else if (currentSelectedGame == GAME_REACTION_MAZE) { mazeLen = 0; StartMazeGame(); }
-    else if (currentSelectedGame == GAME_PIANO_TILES) { StartPianoGame(); }
-    else if (currentSelectedGame == GAME_TIME_ECHO) { StartTimeEchoGame(); }
+    else if (currentSelectedGame == GAME_PIANO_TILES)   { StartPianoGame(); }
+    else if (currentSelectedGame == GAME_SLIDING_PUZZLE){ StartSlidingPuzzle(); }
 }
 
 bool DrawCustomButton(Rectangle rect, const char* text, Color baseColor, Color hColor, Color txtColor, float fontSize) {
@@ -238,27 +294,22 @@ bool DrawCustomButton(Rectangle rect, const char* text, Color baseColor, Color h
     bool hovered = CheckCollisionPointRec(mousePos, rect);
     DrawRectangleRounded(rect, 0.15f, 4, hovered ? hColor : baseColor);
     DrawRectangleRoundedLines(rect, 0.15f, 4, 1, Fade(txtColor, 0.3f));
-
     Vector2 textSize = MeasureTextEx(cleanFont, text, fontSize, 1.0f);
     DrawTextEx(cleanFont, text, (Vector2){ rect.x + (rect.width - textSize.x)/2, rect.y + (rect.height - textSize.y)/2 }, fontSize, 1.0f, txtColor);
-    
     return (hovered && IsMouseButtonPressed(MOUSE_BUTTON_LEFT));
 }
 
 int main(void) {
     const int screenWidth = 850;
     const int screenHeight = 700;
-    
+
     SetConfigFlags(FLAG_MSAA_4X_HINT);
     InitWindow(screenWidth, screenHeight, "Modern 5-in-1 Portal Architecture");
     SetTargetFPS(60);
     srand((unsigned int)time(NULL));
 
-    // SYSTEM FONT LOADING: Avoids gandi pixelated default writing
     cleanFont = LoadFontEx("C:\\Windows\\Fonts\\arial.ttf", 48, 0, 0);
-    if (cleanFont.texture.id == 0) {
-        cleanFont = GetFontDefault(); // Fallback just in case
-    }
+    if (cleanFont.texture.id == 0) cleanFont = GetFontDefault();
 
     Rectangle menuButtons[6];
     for(int i = 0; i < 6; i++) {
@@ -267,8 +318,9 @@ int main(void) {
 
     while (!WindowShouldClose()) {
         float deltaTime = GetFrameTime();
-        
+
         if (!showMessageOverlay && currentScreenState == STATE_GAME) {
+
             if (currentSelectedGame == GAME_REACTION_MAZE && showSeqActive) {
                 mazeTimer += deltaTime;
                 float currentDelay = (mazeLen > 80) ? 0.25f : 0.60f;
@@ -302,7 +354,6 @@ int main(void) {
                         else if (p2Score > p1Score) sprintf(wins, "%s Victory!", player2Name);
                         else sprintf(wins, "Match Tied: %d pairs each.", p1Score);
                         TriggerMessage("Complete Matrix", wins);
-                        currentScreenState = STATE_MENU;
                     }
                 }
             }
@@ -310,42 +361,16 @@ int main(void) {
                 pianoCountdown -= deltaTime;
                 if (pianoCountdown <= 0.0f) {
                     TriggerMessage("Cycle Breach", "Input failure: Timeout constraint.");
-                    currentScreenState = STATE_MENU;
                 }
                 int key = GetKeyPressed();
                 if (key >= 'A' && key <= 'Z') {
                     if (key == pianoTargetChar) GeneratePianoTile();
                     else {
                         TriggerMessage("Cycle Breach", "Target identifier mismatch.");
-                        currentScreenState = STATE_MENU;
                     }
                 }
             }
-            else if (currentSelectedGame == GAME_TIME_ECHO) {
-                echoStepTimer += deltaTime;
-                if (echoStepTimer >= 0.60f) {
-                    echoStepTimer = 0.0f;
-                    ProcessEchoStep();
-                }
-                if (IsKeyPressed(KEY_RIGHT)) {
-                    if (echoPhase == 0) {
-                        playerXPos++;
-                        if (playerXPos == 6) { EchoCollectedCount = 1; echoPhase = 1; }
-                    } else {
-                        playerXPos--;
-                        if (playerXPos == 0 && EchoCollectedCount == 1) {
-                            TriggerMessage("Portal Victory", "Time re-rewind safe port integration COMPLETE.");
-                            currentScreenState = STATE_MENU;
-                        }
-                    }
-                    for (int r = 0; r < 4; r++) {
-                        if (obstaclePos[r] == playerXPos) {
-                            TriggerMessage("Vector Failure", "Collision verified.");
-                            currentScreenState = STATE_MENU;
-                        }
-                    }
-                }
-            }
+            // Sliding Puzzle: input handled in draw section via mouse click on tiles
         }
 
         if (currentScreenState == STATE_NAME_INPUT && !showMessageOverlay) {
@@ -362,6 +387,7 @@ int main(void) {
         BeginDrawing();
         ClearBackground(bgColor);
 
+        // ── Header Title ──────────────────────────────────────────────────────
         if (currentScreenState == STATE_MENU) {
             Vector2 tw = MeasureTextEx(cleanFont, "5 IN 1 MODERN PORTAL ENGINE", 36.0f, 1.0f);
             DrawTextEx(cleanFont, "5 IN 1 MODERN PORTAL ENGINE", (Vector2){ (screenWidth - tw.x)/2, 40 }, 36.0f, 1.0f, accentColor);
@@ -374,23 +400,25 @@ int main(void) {
             DrawTextEx(cleanFont, "PROFILE REGISTRATION SYSTEM", (Vector2){ (screenWidth - tw.x)/2, 40 }, 32.0f, 1.0f, accentColor);
         }
 
+        // ── Menu ──────────────────────────────────────────────────────────────
         if (currentScreenState == STATE_MENU) {
-            if (DrawCustomButton(menuButtons[0], "Structural System 1: Classic Tic-Tac-Toe", panelColor, hoverColor, textColor, 20.0f)) { currentSelectedGame = GAME_TIC_TAC_TOE; currentScreenState = STATE_HELP; }
-            if (DrawCustomButton(menuButtons[1], "Structural System 2: Adaptive Reaction Maze", panelColor, hoverColor, textColor, 20.0f)) { currentSelectedGame = GAME_REACTION_MAZE; currentScreenState = STATE_HELP; }
-            if (DrawCustomButton(menuButtons[2], "Structural System 3: Memory Matrix Cards", panelColor, hoverColor, textColor, 20.0f)) { currentSelectedGame = GAME_CARD_MATCH; currentScreenState = STATE_HELP; }
-            if (DrawCustomButton(menuButtons[3], "Structural System 4: Piano Rhythm Tiles", panelColor, hoverColor, textColor, 20.0f)) { currentSelectedGame = GAME_PIANO_TILES; currentScreenState = STATE_HELP; }
-            if (DrawCustomButton(menuButtons[4], "Structural System 5: Time-Echo phase Runner", panelColor, hoverColor, textColor, 20.0f)) { currentSelectedGame = GAME_TIME_ECHO; currentScreenState = STATE_HELP; }
-            if (DrawCustomButton(menuButtons[5], "SHUTDOWN PORTAL ARCHITECTURE", MAROON, RED, WHITE, 20.0f)) { exitPortalTriggered = true; }
+            if (DrawCustomButton(menuButtons[0], "Structural System 1: Classic Tic-Tac-Toe",       panelColor, hoverColor, textColor, 20.0f)) { currentSelectedGame = GAME_TIC_TAC_TOE;     currentScreenState = STATE_HELP; }
+            if (DrawCustomButton(menuButtons[1], "Structural System 2: Adaptive Reaction Maze",    panelColor, hoverColor, textColor, 20.0f)) { currentSelectedGame = GAME_REACTION_MAZE;   currentScreenState = STATE_HELP; }
+            if (DrawCustomButton(menuButtons[2], "Structural System 3: Memory Matrix Cards",       panelColor, hoverColor, textColor, 20.0f)) { currentSelectedGame = GAME_CARD_MATCH;      currentScreenState = STATE_HELP; }
+            if (DrawCustomButton(menuButtons[3], "Structural System 4: Piano Rhythm Tiles",        panelColor, hoverColor, textColor, 20.0f)) { currentSelectedGame = GAME_PIANO_TILES;     currentScreenState = STATE_HELP; }
+            if (DrawCustomButton(menuButtons[4], "Structural System 5: Sliding Number Puzzle",     panelColor, hoverColor, textColor, 20.0f)) { currentSelectedGame = GAME_SLIDING_PUZZLE;  currentScreenState = STATE_HELP; }
+            if (DrawCustomButton(menuButtons[5], "SHUTDOWN PORTAL ARCHITECTURE", MAROON, RED, WHITE, 20.0f)) exitPortalTriggered = true;
         }
 
+        // ── Help / Info Screen ────────────────────────────────────────────────
         else if (currentScreenState == STATE_HELP) {
             DrawRectangleRounded((Rectangle){100, 120, 650, 280}, 0.05f, 4, panelColor);
-            
+
             if (currentSelectedGame == GAME_TIC_TAC_TOE) {
                 DrawTextEx(cleanFont, "Game: Tic-Tac-Toe", (Vector2){120, 140}, 22.0f, 1.0f, accentColor);
                 DrawTextEx(cleanFont, "- Flawless Minimax engine validation run.\n- Players execute target alignment on a 3x3 matrix.\n- Requires strategic sequence lane acquisition.\n- Complete 3 units in straight matrix lanes to acquire win.", (Vector2){120, 180}, 16.0f, 1.0f, textColor);
                 DrawTextEx(cleanFont, "SELECT GAME ENVIRONMENT MODE:", (Vector2){120, 300}, 15.0f, 1.0f, accentColor);
-                if (DrawCustomButton((Rectangle){120, 330, 280, 45}, "vs Computer (AI)", gameSubMode == 0 ? accentColor : gridBgColor, hoverColor, textColor, 16.0f)) gameSubMode = 0;
+                if (DrawCustomButton((Rectangle){120, 330, 280, 45}, "vs Computer (AI)",    gameSubMode == 0 ? accentColor : gridBgColor, hoverColor, textColor, 16.0f)) gameSubMode = 0;
                 if (DrawCustomButton((Rectangle){420, 330, 280, 45}, "Local Two-Player PvP", gameSubMode == 1 ? accentColor : gridBgColor, hoverColor, textColor, 16.0f)) gameSubMode = 1;
             }
             else if (currentSelectedGame == GAME_REACTION_MAZE) {
@@ -401,25 +429,34 @@ int main(void) {
                 DrawTextEx(cleanFont, "Game: Memory Matrix", (Vector2){120, 140}, 22.0f, 1.0f, accentColor);
                 DrawTextEx(cleanFont, "- Deployed on a professional 6x6 matrix layout.\n- Unlock and analyze card pair positioning matrix.\n- Failed identification triggers reverse block flipping.\n- Secure victory by maximizing analytical extraction pairs count.", (Vector2){120, 180}, 16.0f, 1.0f, textColor);
                 DrawTextEx(cleanFont, "SELECT GAME ENVIRONMENT MODE:", (Vector2){120, 300}, 15.0f, 1.0f, accentColor);
-                if (DrawCustomButton((Rectangle){120, 330, 280, 45}, "Solo Matrix Run", gameSubMode == 0 ? accentColor : gridBgColor, hoverColor, textColor, 16.0f)) gameSubMode = 0;
+                if (DrawCustomButton((Rectangle){120, 330, 280, 45}, "Solo Matrix Run",    gameSubMode == 0 ? accentColor : gridBgColor, hoverColor, textColor, 16.0f)) gameSubMode = 0;
                 if (DrawCustomButton((Rectangle){420, 330, 280, 45}, "Dual Match Faceoff", gameSubMode == 1 ? accentColor : gridBgColor, hoverColor, textColor, 16.0f)) gameSubMode = 1;
             }
             else if (currentSelectedGame == GAME_PIANO_TILES) {
                 DrawTextEx(cleanFont, "Game: Piano Rhythm", (Vector2){120, 140}, 22.0f, 1.0f, accentColor);
                 DrawTextEx(cleanFont, "- Continuous alphanumeric item target tracking.\n- Input precise equivalent keyboard identifiers inside 3-sec limit.\n- Functional speed cycle accelerates dynamically.", (Vector2){120, 180}, 16.0f, 1.0f, textColor);
             }
-            else if (currentSelectedGame == GAME_TIME_ECHO) {
-                DrawTextEx(cleanFont, "Game: Time-Echo phase Runner", (Vector2){120, 140}, 22.0f, 1.0f, accentColor);
-                DrawTextEx(cleanFont, "- Dual phase navigation matrix simulation.\n- Forward Phase: Navigate vector coordinate field to claim NODE.\n- Reverse Phase: RETRACE exact path. Time rewind active.\n- Complete navigation without collisions.", (Vector2){120, 180}, 16.0f, 1.0f, textColor);
+            else if (currentSelectedGame == GAME_SLIDING_PUZZLE) {
+                DrawTextEx(cleanFont, "Game: Sliding Number Puzzle", (Vector2){120, 140}, 22.0f, 1.0f, accentColor);
+                DrawTextEx(cleanFont,
+                    "- Classic 8-puzzle on a 3x3 grid.\n"
+                    "- Tiles numbered 1 to 8 with one empty slot.\n"
+                    "- Click any tile adjacent to the empty space to slide it.\n"
+                    "- Goal: Arrange tiles in order  1 2 3 / 4 5 6 / 7 8 _\n"
+                    "- Fewest moves wins!",
+                    (Vector2){120, 180}, 16.0f, 1.0f, textColor);
             }
 
             if (DrawCustomButton((Rectangle){150, 500, 550, 55}, "LAUNCH GAME INFRASTRUCTURE UNIT", SKYBLUE, DARKBLUE, WHITE, 22.0f)) {
-                if (currentSelectedGame == GAME_TIC_TAC_TOE || currentSelectedGame == GAME_CARD_MATCH) currentScreenState = STATE_NAME_INPUT;
-                else RouteGameLaunch();
+                if (currentSelectedGame == GAME_TIC_TAC_TOE || currentSelectedGame == GAME_CARD_MATCH)
+                    currentScreenState = STATE_NAME_INPUT;
+                else
+                    RouteGameLaunch();
             }
             if (DrawCustomButton((Rectangle){20, 620, 180, 40}, "< Dashboard", gridBgColor, hoverColor, textColor, 16.0f)) currentScreenState = STATE_MENU;
         }
 
+        // ── Name Input ────────────────────────────────────────────────────────
         else if (currentScreenState == STATE_NAME_INPUT) {
             DrawRectangleRounded((Rectangle){150, 150, 550, 80}, 0.05f, 4, activeInputField == 0 ? hoverColor : panelColor);
             DrawTextEx(cleanFont, "PLAYER 1 ALPHA IDENTIFIER:", (Vector2){170, 165}, 14.0f, 1.0f, accentColor);
@@ -441,7 +478,7 @@ int main(void) {
 
             if (DrawCustomButton((Rectangle){150, 450, 550, 55}, "CONFIRM REGISTRATION & START EXECUTION", GREEN, LIME, bgColor, 20.0f)) {
                 if (gameSubMode == 1) {
-                    showMessageOverlay = true; 
+                    showMessageOverlay = true;
                     strcpy(overlayTitle, "WHO GOES FIRST?");
                     strcpy(overlayMessage, "Configure Initial Action Sequence Priorities Below.\nShould Player 1 Alpha receive priority turn initially?");
                 } else {
@@ -453,9 +490,11 @@ int main(void) {
             if (DrawCustomButton((Rectangle){20, 620, 180, 40}, "< Manual", gridBgColor, hoverColor, textColor, 16.0f)) currentScreenState = STATE_HELP;
         }
 
+        // ── Game Screen ───────────────────────────────────────────────────────
         else if (currentScreenState == STATE_GAME) {
             if (DrawCustomButton((Rectangle){20, 620, 180, 40}, "< Forfeit Match", MAROON, RED, WHITE, 16.0f)) showConfirmationBox = true;
 
+            // ── Tic-Tac-Toe ──────────────────────────────────────────────────
             if (currentSelectedGame == GAME_TIC_TAC_TOE) {
                 char turnMsg[64];
                 sprintf(turnMsg, "Current Active Match Turn: %s", (activeTurnSystem == 0) ? player1Name : player2Name);
@@ -465,18 +504,14 @@ int main(void) {
                 for (int i = 0; i < 9; i++) {
                     int r = i / 3; int c = i % 3;
                     Rectangle cellRec = { (float)(startX + c*(size+padding)), (float)(startY + r*(size+padding)), (float)size, (float)size };
-                    
+
                     if (tttBoard[i] == ' ') {
                         if (DrawCustomButton(cellRec, "", panelColor, hoverColor, textColor, 32.0f) && !cardWaiting) {
                             tttBoard[i] = (activeTurnSystem == 0) ? 'X' : 'O';
                             CheckTTTResult();
-                            if (currentScreenState == STATE_GAME) { 
-                                if (gameSubMode == 0) {
-                                    ExecuteOptimalAIMove();
-                                    CheckTTTResult();
-                                } else {
-                                    activeTurnSystem = 1 - activeTurnSystem;
-                                }
+                            if (currentScreenState == STATE_GAME) {
+                                if (gameSubMode == 0) { ExecuteOptimalAIMove(); CheckTTTResult(); }
+                                else activeTurnSystem = 1 - activeTurnSystem;
                             }
                         }
                     } else {
@@ -488,6 +523,7 @@ int main(void) {
                 }
             }
 
+            // ── Reaction Maze ────────────────────────────────────────────────
             else if (currentSelectedGame == GAME_REACTION_MAZE) {
                 char lvBuf[64]; sprintf(lvBuf, "Maze Level: %d | Step: %d/%d", mazeLen, userStep, mazeLen);
                 DrawTextEx(cleanFont, lvBuf, (Vector2){200, 110}, 18.0f, 1.0f, accentColor);
@@ -511,13 +547,13 @@ int main(void) {
                                 if (userStep == mazeLen) StartMazeGame();
                             } else {
                                 TriggerMessage("Sequence Failure", "Incorrect order selection.");
-                                currentScreenState = STATE_MENU;
                             }
                         }
                     }
                 }
             }
 
+            // ── Card Match ───────────────────────────────────────────────────
             else if (currentSelectedGame == GAME_CARD_MATCH) {
                 char scBuf[128];
                 if(gameSubMode == 1)
@@ -554,6 +590,7 @@ int main(void) {
                 }
             }
 
+            // ── Piano Tiles ──────────────────────────────────────────────────
             else if (currentSelectedGame == GAME_PIANO_TILES) {
                 DrawRectangle(160, 120, 516, 15, gridBgColor);
                 float progressWidth = (pianoCountdown / 3.0f) * 516;
@@ -574,36 +611,53 @@ int main(void) {
                 }
             }
 
-            else if (currentSelectedGame == GAME_TIME_ECHO) {
-                char phBuf[128];
-                sprintf(phBuf, "Phase: %s | Nodes: %d/1", (echoPhase == 0) ? "FORWARD" : "REWIND", EchoCollectedCount);
-                DrawTextEx(cleanFont, phBuf, (Vector2){150, 110}, 16.0f, 1.0f, echoPhase == 0 ? SKYBLUE : ORANGE);
+            // ── Sliding Puzzle ───────────────────────────────────────────────
+            else if (currentSelectedGame == GAME_SLIDING_PUZZLE) {
+                // Move counter header
+                char moveBuf[64];
+                sprintf(moveBuf, "Moves: %d   |   Goal: 1 2 3 / 4 5 6 / 7 8 _", puzzleMoveCount);
+                DrawTextEx(cleanFont, moveBuf, (Vector2){200, 110}, 18.0f, 1.0f, accentColor);
 
-                int size = 68, startX = 150, startY = 160;
-                for (int r = 0; r < 4; r++) {
-                    for (int c = 0; c < 8; c++) {
-                        Rectangle cellRec = { (float)(startX + c*size), (float)(startY + r*size), (float)(size-4), (float)(size-4) };
-                        DrawRectangleRounded(cellRec, 0.05f, 4, panelColor);
+                // Draw 3x3 grid centered
+                int tileSize = 130;
+                int padding   = 10;
+                int gridTotal = 3 * tileSize + 2 * padding;
+                int startX    = (screenWidth - gridTotal) / 2;
+                int startY    = 160;
 
-                        if (c == playerXPos) {
-                            DrawRectangleRounded(cellRec, 0.05f, 4, GREEN);
-                            Vector2 tw = MeasureTextEx(cleanFont, "PLYR", 14.0f, 1.0f);
-                            DrawTextEx(cleanFont, "PLYR", (Vector2){ cellRec.x + (size - 4 - tw.x)/2, cellRec.y + (size - 4 - 14.0f)/2 }, 14.0f, 1.0f, bgColor);
-                        } else if (obstaclePos[r] == c) {
-                            DrawRectangleRounded(cellRec, 0.05f, 4, RED);
-                            Vector2 tw = MeasureTextEx(cleanFont, "CRSH", 14.0f, 1.0f);
-                            DrawTextEx(cleanFont, "CRSH", (Vector2){ cellRec.x + (size - 4 - tw.x)/2, cellRec.y + (size - 4 - 14.0f)/2 }, 14.0f, 1.0f, textColor);
-                        } else if (r == 2 && c == 6 && EchoCollectedCount == 0) {
-                            DrawRectangleRounded(cellRec, 0.05f, 4, GOLD);
-                            Vector2 tw = MeasureTextEx(cleanFont, "NODE", 14.0f, 1.0f);
-                            DrawTextEx(cleanFont, "NODE", (Vector2){ cellRec.x + (size - 4 - tw.x)/2, cellRec.y + (size - 4 - 14.0f)/2 }, 14.0f, 1.0f, bgColor);
+                for (int i = 0; i < 9; i++) {
+                    int row = i / 3;
+                    int col = i % 3;
+                    Rectangle cellRec = {
+                        (float)(startX + col * (tileSize + padding)),
+                        (float)(startY + row * (tileSize + padding)),
+                        (float)tileSize,
+                        (float)tileSize
+                    };
+
+                    if (puzzleBoard[i] == 0) {
+                        // Empty tile — draw darker slot
+                        DrawRectangleRounded(cellRec, 0.1f, 4, gridBgColor);
+                    } else {
+                        // Numbered tile
+                        char numStr[4];
+                        sprintf(numStr, "%d", puzzleBoard[i]);
+
+                        // Highlight tiles in correct position with a subtle green tint
+                        Color tileColor = (puzzleBoard[i] == i + 1) ? (Color){0, 80, 60, 255} : panelColor;
+
+                        if (DrawCustomButton(cellRec, numStr, tileColor, hoverColor, textColor, 36.0f)) {
+                            TryMoveTile(i);
                         }
                     }
                 }
-                DrawTextEx(cleanFont, "Use [RIGHT ARROW] Key on Keyboard to move.", (Vector2){150, 460}, 14.0f, 1.0f, GRAY);
+
+                // Hint text
+                DrawTextEx(cleanFont, "Click a tile next to the empty space to slide it.", (Vector2){200, 590}, 15.0f, 1.0f, GRAY);
             }
         }
 
+        // ── Confirmation Box ──────────────────────────────────────────────────
         if (showConfirmationBox) {
             DrawRectangle(0, 0, screenWidth, screenHeight, Fade(bgColor, 0.85f));
             Rectangle boxRec = { 200, 250, 450, 200 };
@@ -611,26 +665,35 @@ int main(void) {
             DrawRectangleLinesEx(boxRec, 2, accentColor);
             DrawTextEx(cleanFont, "ABANDON SESSION?", (Vector2){220, 275}, 20.0f, 1.0f, MAROON);
             DrawTextEx(cleanFont, "Are you sure you want to forfeit this session?", (Vector2){220, 315}, 14.0f, 1.0f, textColor);
-            if (DrawCustomButton((Rectangle){230, 380, 180, 45}, "Yes, Forfeit", MAROON, RED, WHITE, 16.0f)) { showConfirmationBox = false; currentScreenState = STATE_MENU; }
+            if (DrawCustomButton((Rectangle){230, 380, 180, 45}, "Yes, Forfeit",    MAROON, RED, WHITE, 16.0f)) { showConfirmationBox = false; currentScreenState = STATE_MENU; }
             if (DrawCustomButton((Rectangle){440, 380, 180, 45}, "No, Keep Playing", gridBgColor, hoverColor, textColor, 16.0f)) showConfirmationBox = false;
         }
 
+        // ── Message / Overlay Box ─────────────────────────────────────────────
         if (showMessageOverlay) {
             DrawRectangle(0, 0, screenWidth, screenHeight, Fade(bgColor, 0.85f));
             Rectangle boxRec = { 200, 250, 450, 180 };
             DrawRectangleRounded(boxRec, 0.05f, 4, panelColor);
-            
+
             if (currentScreenState == STATE_NAME_INPUT) {
                 DrawRectangleLinesEx(boxRec, 2, accentColor);
                 DrawTextEx(cleanFont, overlayTitle, (Vector2){220, 270}, 22.0f, 1.0f, accentColor);
                 DrawTextEx(cleanFont, overlayMessage, (Vector2){220, 315}, 14.0f, 1.0f, textColor);
-                if (DrawCustomButton((Rectangle){230, 375, 180, 40}, "Yes (P1 Alpha)", GREEN, LIME, bgColor, 16.0f)) { activeTurnSystem = 0; showMessageOverlay = false; if (currentSelectedGame == GAME_TIC_TAC_TOE) StartTicTacToe(); else StartCardGame(); }
-                if (DrawCustomButton((Rectangle){440, 375, 180, 40}, "No (P2 Beta)", ORANGE, RED, textColor, 16.0f)) { activeTurnSystem = 1; showMessageOverlay = false; if (currentSelectedGame == GAME_TIC_TAC_TOE) StartTicTacToe(); else StartCardGame(); }
+                if (DrawCustomButton((Rectangle){230, 375, 180, 40}, "Yes (P1 Alpha)", GREEN, LIME, bgColor, 16.0f))   { activeTurnSystem = 0; showMessageOverlay = false; if (currentSelectedGame == GAME_TIC_TAC_TOE) StartTicTacToe(); else StartCardGame(); }
+                if (DrawCustomButton((Rectangle){440, 375, 180, 40}, "No (P2 Beta)",   ORANGE, RED, textColor, 16.0f)) { activeTurnSystem = 1; showMessageOverlay = false; if (currentSelectedGame == GAME_TIC_TAC_TOE) StartTicTacToe(); else StartCardGame(); }
             } else {
                 DrawRectangleLinesEx(boxRec, 2, GOLD);
                 DrawTextEx(cleanFont, overlayTitle, (Vector2){220, 270}, 22.0f, 1.0f, GOLD);
                 DrawTextEx(cleanFont, overlayMessage, (Vector2){220, 315}, 14.0f, 1.0f, textColor);
-                if (DrawCustomButton((Rectangle){325, 375, 200, 40}, "ACKNOWLEDGE", GOLD, ORANGE, bgColor, 16.0f)) showMessageOverlay = false;
+                if (DrawCustomButton((Rectangle){325, 375, 200, 40}, "ACKNOWLEDGE", GOLD, ORANGE, bgColor, 16.0f)) {
+                    showMessageOverlay = false;
+                    // Restart the same game that just ended
+                    if      (currentSelectedGame == GAME_TIC_TAC_TOE)    StartTicTacToe();
+                    else if (currentSelectedGame == GAME_REACTION_MAZE)  { mazeLen = 0; StartMazeGame(); }
+                    else if (currentSelectedGame == GAME_CARD_MATCH)     StartCardGame();
+                    else if (currentSelectedGame == GAME_PIANO_TILES)    StartPianoGame();
+                    else if (currentSelectedGame == GAME_SLIDING_PUZZLE) StartSlidingPuzzle();
+                }
             }
         }
 
@@ -638,7 +701,6 @@ int main(void) {
         if (exitPortalTriggered) break;
     }
 
-    // Unload font from memory on exit
     UnloadFont(cleanFont);
     CloseWindow();
     return 0;
